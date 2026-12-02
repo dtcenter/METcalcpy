@@ -1058,15 +1058,16 @@ class AggStat:
             if derived_curve_component.derived_operation == 'ETB':
                 index_array = np.where(self.column_names == 'stat_value')[0]
                 func_name = f'calculate_{self.statistic}'
-                for row in ds_1.values:
+                # ETB pairs the two series row by row, so use the rows in paired order
+                for row in values_1:
                     stat = [globals()[func_name](row[np.newaxis, ...], self.column_names, logger=logger)]
                     row[index_array] = stat
-                for row in ds_2.values:
+                for row in values_2:
                     stat = [globals()[func_name](row[np.newaxis, ...], self.column_names, logger=logger)]
                     row[index_array] = stat
 
-                ds_1_value = ds_1.values[:, index_array].flatten().tolist()
-                ds_2_value = ds_2.values[:, index_array].flatten().tolist()
+                ds_1_value = values_1[:, index_array].flatten().tolist()
+                ds_2_value = values_2[:, index_array].flatten().tolist()
             else:
                 ds_1_value = [ds_1.value]
                 ds_2_value = [ds_2.value]
@@ -1252,6 +1253,12 @@ class AggStat:
 
         key_indexes = [np.where(self.column_names == col)[0][0]
                        for col in (date_column, 'fcst_lead', 'bin_i')]
+
+        if (pd.isna(ds_1.values[:, key_indexes]).any()
+                or pd.isna(ds_2.values[:, key_indexes]).any()):
+            safe_log(logger, "debug",
+                     "Exempted statistics, but a date/fcst_lead/bin_i value is missing.")
+            return None
 
         def sorted_keys(values):
             keys = [tuple(row) for row in values[:, key_indexes]]
