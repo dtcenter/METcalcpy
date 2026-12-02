@@ -122,7 +122,7 @@ class AggStat:
 
     # Statistics that may have several rows per valid date/fcst_lead (one per SSVAR bin).
     # A derived curve built only from these statistics skips the uniqueness validation
-    # when both of its series come from the same rows (see _is_exempted_derived_curve).
+    # when both of its series come from matching rows (see _align_exempted_derived_series).
     EXEMPTED_VARS = ['SSVAR_Spread', 'SSVAR_RMSE']
     STATISTIC_TO_FIELDS = {
         'baser': ['fy_oy', 'fn_oy'],
@@ -1038,10 +1038,14 @@ class AggStat:
         num_diff_vals_second = max(num_diff_vals_second, 1)
 
         # validate data
+        # rows of both series, in the order the bootstrap pairs them
+        values_1, values_2 = ds_1.values, ds_2.values
         if derived_curve_component.derived_operation != 'SINGLE':
-            if self._is_exempted_derived_curve(derived_curve_component, ds_1, ds_2, axis):
+            aligned = self._align_exempted_derived_series(derived_curve_component, ds_1, ds_2, axis)
+            if aligned is not None:
+                values_1, values_2 = aligned
                 safe_log(logger, "debug",
-                         "Derived series use only exempted statistics from the same rows; "
+                         "Derived series use only exempted statistics from matching rows; "
                          "skipping the validation for multiple values per valid date/fcst_lead.")
             else:
                 safe_log(logger, "debug", "Validating series for derived operation.")
@@ -1075,8 +1079,8 @@ class AggStat:
             results.set_distributions([results.value])
         else:
             safe_log(logger, "debug", "Performing bootstrapping with CI calculation.")
-            operation = np.full((len(ds_1.values), 1), derived_curve_component.derived_operation)
-            values_both_arrays = np.concatenate((ds_1.values, ds_2.values, operation), axis=1)
+            operation = np.full((len(values_1), 1), derived_curve_component.derived_operation)
+            values_both_arrays = np.concatenate((values_1, values_2, operation), axis=1)
 
             try:
                 block_length = int(math.sqrt(len(values_both_arrays))) if 'circular_block_bootstrap' in self.params and parse_bool(self.params['circular_block_bootstrap']) else 1
@@ -1195,21 +1199,24 @@ class AggStat:
         safe_log(logger, "debug", "Bootstrapped statistics calculation completed.")
         return results
 
-    def _is_exempted_derived_curve(self, derived_curve_component, ds_1, ds_2, axis="1"):
+    def _align_exempted_derived_series(self, derived_curve_component, ds_1, ds_2, axis="1"):
         """ Checks if a derived curve can skip the validation for multiple values
-            per valid date/fcst_lead.
+            per valid date/fcst_lead and, if so, returns the rows of both series
+            in matching order.
 
             SSVAR has one row per spread bin, so there are several rows for each
             valid date/fcst_lead. A derived curve can still be calculated when:
               - every statistic in the derived series is in EXEMPTED_VARS, and
-              - both series come from the same rows: the same number of rows with the
-                same (valid date, fcst_lead, bin_i) keys.
-            For example, RATIO(SSVAR_Spread, SSVAR_RMSE) for one model qualifies, but a
-            DIFF of SSVAR_Spread between two models does not, because their bins don't
-            line up and the bootstrap pairs row i of one series with row i of the other.
+              - both series come from matching rows: each (valid date, fcst_lead, bin_i)
+                key appears once in each series, and both series have the same keys.
+            For example, RATIO(SSVAR_Spread, SSVAR_RMSE) for one model qualifies, and so
+            does a DIFF of SSVAR_Spread between two models whose bins match. A DIFF
+            between models whose bins don't line up does not qualify, because the
+            bootstrap pairs row i of one series with row i of the other. Neither does a
+            series with repeated keys, such as a group of models, because its rows
+            can't be paired one to one.
 
-            When the curve qualifies, the rows of both series are put in the same
-            (valid date, fcst_lead, bin_i) order so that the bootstrap pairs matching bins.
+            The distributions are not modified; aligned copies of the rows are returned.
 
             Args:
                 derived_curve_component: DerivedCurveComponent for the derived curve
@@ -1217,7 +1224,9 @@ class AggStat:
                 ds_2: BootstrapResults of the 2nd series, with the original data in values
                 axis: axis of the series
             Returns:
-                True if the validation can be skipped, False otherwise
+                (values_1, values_2): the rows of both series sorted by
+                    (valid date, fcst_lead, bin_i) if the validation can be skipped,
+                None otherwise
         """
         logger = self.logger
 
@@ -1226,20 +1235,20 @@ class AggStat:
         derived_stats = (set(derived_curve_component.first_component)
                          | set(derived_curve_component.second_component)) & list_stat
         if len(derived_stats) == 0 or not derived_stats.issubset(self.EXEMPTED_VARS):
-            return False
+            return None
 
-        # both series must come from the same rows
+        # both series must come from matching rows
         if ds_1.values.shape[0] != ds_2.values.shape[0]:
             safe_log(logger, "debug",
                      "Exempted statistics, but the series have different numbers of rows.")
-            return False
+            return None
 
         date_columns = ['fcst_valid_beg', 'fcst_valid', 'fcst_init_beg', 'fcst_init']
         date_column = next((col for col in date_columns if col in self.column_names), None)
         if date_column is None or 'bin_i' not in self.column_names:
             safe_log(logger, "debug",
                      "Exempted statistics, but the date or bin_i column is missing.")
-            return False
+            return None
 
         key_indexes = [np.where(self.column_names == col)[0][0]
                        for col in (date_column, 'fcst_lead', 'bin_i')]
@@ -1249,17 +1258,25 @@ class AggStat:
             order = sorted(range(len(keys)), key=lambda i: keys[i])
             return order, [keys[i] for i in order]
 
-        order_1, keys_1 = sorted_keys(ds_1.values)
-        order_2, keys_2 = sorted_keys(ds_2.values)
+        try:
+            order_1, keys_1 = sorted_keys(ds_1.values)
+            order_2, keys_2 = sorted_keys(ds_2.values)
+        except TypeError as err:
+            safe_log(logger, "debug",
+                     f"Exempted statistics, but the date/fcst_lead/bin_i values can't be sorted: {err}")
+            return None
+
+        if len(set(keys_1)) != len(keys_1):
+            safe_log(logger, "debug",
+                     "Exempted statistics, but a date/fcst_lead/bin_i key repeats in the series.")
+            return None
         if keys_1 != keys_2:
             safe_log(logger, "debug",
                      "Exempted statistics, but the series have different date/fcst_lead/bin_i rows.")
-            return False
+            return None
 
         # pair matching bins for the bootstrap
-        ds_1.values = ds_1.values[order_1]
-        ds_2.values = ds_2.values[order_2]
-        return True
+        return ds_1.values[order_1], ds_2.values[order_2]
 
     def _validate_series_cases_for_derived_operation(self, series_data, axis="1", num_diff_vals=1):
         """ Checks if the derived curve can be calculated.
@@ -1319,7 +1336,7 @@ class AggStat:
             raise
 
         # Validate if the number of unique combinations matches the data length.
-        # Exempted statistics (SSVAR bins) are handled by the caller in _is_exempted_derived_curve.
+        # Exempted statistics (SSVAR bins) are handled by the caller in _align_exempted_derived_series.
         if len(series_data) / num_diff_vals != unique_date_size:
             safe_log(logger, "error", "Validation failed. Derived curve can't be calculated due to multiple values for one valid date/fcst_lead.")
             raise NameError("Derived curve can't be calculated. Multiple values for one valid date/fcst_lead")
