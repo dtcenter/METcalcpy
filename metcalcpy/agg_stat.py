@@ -1215,7 +1215,8 @@ class AggStat:
             between models whose bins don't line up does not qualify, because the
             bootstrap pairs row i of one series with row i of the other. Neither does a
             series with repeated keys, such as a group of models, because its rows
-            can't be paired one to one.
+            can't be paired one to one. ETB never qualifies: it treats each row as a
+            separate sample, and SSVAR bin rows are not paired samples.
 
             The distributions are not modified; aligned copies of the rows are returned.
 
@@ -1230,6 +1231,9 @@ class AggStat:
                 None otherwise
         """
         logger = self.logger
+
+        if derived_curve_component.derived_operation == 'ETB':
+            return None
 
         # statistics used by the derived series
         list_stat = set(self.params['list_stat_' + axis])
