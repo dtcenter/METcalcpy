@@ -224,6 +224,17 @@ def test_derived_between_series_matching_bins(tmp_path, input_file, ssvar_rows, 
         assert (diff['stat_value'] <= diff['stat_btcu']).all()
 
 
+@pytest.mark.parametrize('stat', ['SSVAR_Spread', 'SSVAR_RMSE'])
+def test_etb_matching_bins_raises(tmp_path, input_file, stat):
+    """ETB is not exempted, even when the bins match, because it treats each bin row as a sample."""
+    derived_series = [f'ENS_A TMP {stat}', f'ENS_D TMP {stat}', 'ETB']
+    params = get_params(tmp_path, input_file, [stat], ['ENS_A', 'ENS_D'], derived_series,
+                        num_iterations=1)
+
+    with pytest.raises(NameError, match=NAME_ERROR):
+        run_agg_stat(params)
+
+
 def test_repeated_rows_raise(tmp_path, ssvar_rows):
     """Rows that repeat a valid date/lead/bin can't be paired one to one, so the NameError is raised."""
     repeated = pd.concat([ssvar_rows, ssvar_rows[ssvar_rows['model'] == 'ENS_A']])
