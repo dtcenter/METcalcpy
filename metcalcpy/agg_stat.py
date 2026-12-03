@@ -1058,16 +1058,15 @@ class AggStat:
             if derived_curve_component.derived_operation == 'ETB':
                 index_array = np.where(self.column_names == 'stat_value')[0]
                 func_name = f'calculate_{self.statistic}'
-                # ETB pairs the two series row by row, so use the rows in paired order
-                for row in values_1:
+                for row in ds_1.values:
                     stat = [globals()[func_name](row[np.newaxis, ...], self.column_names, logger=logger)]
                     row[index_array] = stat
-                for row in values_2:
+                for row in ds_2.values:
                     stat = [globals()[func_name](row[np.newaxis, ...], self.column_names, logger=logger)]
                     row[index_array] = stat
 
-                ds_1_value = values_1[:, index_array].flatten().tolist()
-                ds_2_value = values_2[:, index_array].flatten().tolist()
+                ds_1_value = ds_1.values[:, index_array].flatten().tolist()
+                ds_2_value = ds_2.values[:, index_array].flatten().tolist()
             else:
                 ds_1_value = [ds_1.value]
                 ds_2_value = [ds_2.value]
