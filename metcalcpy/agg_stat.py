@@ -1208,15 +1208,21 @@ class AggStat:
             SSVAR has one row per spread bin, so there are several rows for each
             valid date/fcst_lead. A derived curve can still be calculated when:
               - every statistic in the derived series is in EXEMPTED_VARS, and
-              - both series come from matching rows: each (valid date, fcst_lead, bin_i)
-                key appears once in each series, and both series have the same keys.
+              - both series come from matching rows: each bin key appears once in each
+                series, and both series have the same keys.
+            The bin key is (valid date, fcst_lead, bin_i). METviewer doesn't select bin_i,
+            so without it the key is (valid date, fcst_lead) plus the SSVAR values of the
+            row that preparing the exempted statistics doesn't multiply by bin_n (total,
+            bin_n, fbar and obar). The Spread and RMSE rows of one series come from the
+            same SSVAR lines, so they have the same keys either way.
             For example, RATIO(SSVAR_Spread, SSVAR_RMSE) for one model qualifies, and so
-            does a DIFF of SSVAR_Spread between two models whose bins match. A DIFF
-            between models whose bins don't line up does not qualify, because the
-            bootstrap pairs row i of one series with row i of the other. Neither does a
-            series with repeated keys, such as a group of models, because its rows
-            can't be paired one to one. ETB never qualifies: it treats each row as a
-            separate sample, and SSVAR bin rows are not paired samples.
+            does a DIFF of SSVAR_Spread between two models whose bins match (this needs
+            bin_i, because the SSVAR values of two models differ). A DIFF between models
+            whose bins don't line up does not qualify, because the bootstrap pairs row i
+            of one series with row i of the other. Neither does a series with repeated
+            keys, such as a group of models, because its rows can't be paired one to one.
+            ETB never qualifies: it treats each row as a separate sample, and SSVAR bin
+            rows are not paired samples.
 
             The distributions are not modified; aligned copies of the rows are returned.
 
@@ -1226,8 +1232,8 @@ class AggStat:
                 ds_2: BootstrapResults of the 2nd series, with the original data in values
                 axis: axis of the series
             Returns:
-                (values_1, values_2): the rows of both series sorted by
-                    (valid date, fcst_lead, bin_i) if the validation can be skipped,
+                (values_1, values_2): the rows of both series sorted by the bin key
+                    if the validation can be skipped,
                 None otherwise
         """
         logger = self.logger
@@ -1250,18 +1256,34 @@ class AggStat:
 
         date_columns = ['fcst_valid_beg', 'fcst_valid', 'fcst_init_beg', 'fcst_init']
         date_column = next((col for col in date_columns if col in self.column_names), None)
-        if date_column is None or 'bin_i' not in self.column_names:
+        if date_column is None or 'fcst_lead' not in self.column_names:
             safe_log(logger, "debug",
-                     "Exempted statistics, but the date or bin_i column is missing.")
+                     "Exempted statistics, but the date or fcst_lead column is missing.")
             return None
 
+        if 'bin_i' in self.column_names:
+            bin_columns = ['bin_i']
+        else:
+            # METviewer doesn't select bin_i. Identify the bin by the SSVAR values instead,
+            # leaving out the columns that preparing the exempted statistics multiplies by
+            # bin_n, because those differ between the Spread and RMSE rows of one bin.
+            prepared = {field for stat in self.EXEMPTED_VARS
+                        for field in self.STATISTIC_TO_FIELDS.get(stat.lower(), [])}
+            bin_columns = [col for col in ('total_orig', 'total', 'var_mean', 'fbar', 'obar',
+                                           'fobar', 'ffbar', 'oobar')
+                           if col in self.column_names and col not in prepared]
+            if len(bin_columns) == 0:
+                safe_log(logger, "debug",
+                         "Exempted statistics, but there are no columns to identify the bins.")
+                return None
+
         key_indexes = [np.where(self.column_names == col)[0][0]
-                       for col in (date_column, 'fcst_lead', 'bin_i')]
+                       for col in [date_column, 'fcst_lead'] + bin_columns]
 
         if (pd.isna(ds_1.values[:, key_indexes]).any()
                 or pd.isna(ds_2.values[:, key_indexes]).any()):
             safe_log(logger, "debug",
-                     "Exempted statistics, but a date/fcst_lead/bin_i value is missing.")
+                     "Exempted statistics, but a value of the bin key is missing.")
             return None
 
         def sorted_keys(values):
@@ -1274,16 +1296,16 @@ class AggStat:
             order_2, keys_2 = sorted_keys(ds_2.values)
         except TypeError as err:
             safe_log(logger, "debug",
-                     f"Exempted statistics, but the date/fcst_lead/bin_i values can't be sorted: {err}")
+                     f"Exempted statistics, but the bin keys can't be sorted: {err}")
             return None
 
         if len(set(keys_1)) != len(keys_1):
             safe_log(logger, "debug",
-                     "Exempted statistics, but a date/fcst_lead/bin_i key repeats in the series.")
+                     "Exempted statistics, but a bin key repeats in the series.")
             return None
         if keys_1 != keys_2:
             safe_log(logger, "debug",
-                     "Exempted statistics, but the series have different date/fcst_lead/bin_i rows.")
+                     "Exempted statistics, but the series have different bin keys.")
             return None
 
         # pair matching bins for the bootstrap
