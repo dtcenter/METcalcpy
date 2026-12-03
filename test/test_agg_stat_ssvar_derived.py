@@ -19,11 +19,13 @@ LEADS = [0, 30000]
 INITS = ['2024-01-01 00:00:00', '2024-01-02 00:00:00']
 # number of bins for each lead; ENS_B has a different number of bins than ENS_A,
 # ENS_C has the same number of bins as ENS_A but different bin_i values,
-# ENS_D has the same bins as ENS_A but different values
+# ENS_D has the same bins as ENS_A but different values,
+# ENS_E has the same bin_i values as ENS_A but different bin edges (var_min/var_max)
 BINS = {'ENS_A': {0: 3, 30000: 4}, 'ENS_B': {0: 2, 30000: 5}, 'ENS_C': {0: 3, 30000: 4},
-        'ENS_D': {0: 3, 30000: 4}}
-BIN_I_OFFSET = {'ENS_A': 0, 'ENS_B': 0, 'ENS_C': 1, 'ENS_D': 0}
-VALUE_SHIFT = {'ENS_A': 0.0, 'ENS_B': 0.0, 'ENS_C': 0.0, 'ENS_D': 0.3}
+        'ENS_D': {0: 3, 30000: 4}, 'ENS_E': {0: 3, 30000: 4}}
+BIN_I_OFFSET = {'ENS_A': 0, 'ENS_B': 0, 'ENS_C': 1, 'ENS_D': 0, 'ENS_E': 0}
+VALUE_SHIFT = {'ENS_A': 0.0, 'ENS_B': 0.0, 'ENS_C': 0.0, 'ENS_D': 0.3, 'ENS_E': 0.0}
+BIN_WIDTH = {'ENS_A': 1.0, 'ENS_B': 1.0, 'ENS_C': 1.0, 'ENS_D': 1.0, 'ENS_E': 0.5}
 STATS = ['SSVAR_Spread', 'SSVAR_RMSE', 'SSVAR_ME']
 RATIO_SERIES = ['ENS_A TMP SSVAR_Spread', 'ENS_A TMP SSVAR_RMSE', 'RATIO']
 NAME_ERROR = "Derived curve can't be calculated. Multiple values for one valid date/fcst_lead"
@@ -49,7 +51,8 @@ def make_ssvar_rows():
                         'fcst_init_beg': init,
                         'total': sum(bin_n), 'n_bin': n_bin,
                         'bin_i': i + BIN_I_OFFSET[model], 'bin_n': bin_n[i],
-                        'var_min': i, 'var_max': i + 1, 'var_mean': 0.5 + i + shift,
+                        'var_min': i * BIN_WIDTH[model], 'var_max': (i + 1) * BIN_WIDTH[model],
+                        'var_mean': 0.5 + i + shift,
                         'fbar': fbar, 'obar': obar,
                         'fobar': fbar * obar + 0.4,
                         'ffbar': fbar * fbar + 1.0 + 0.2 * i,
@@ -195,11 +198,14 @@ def test_spread_skill_ratio_bootstrap_pairs_bins(tmp_path, input_file, ssvar_row
     ('ENS_B', 'SSVAR_RMSE', 'ETB'),
     ('ENS_B', 'SSVAR_ME', 'DIFF'),
     ('ENS_C', 'SSVAR_Spread', 'DIFF'),
+    ('ENS_E', 'SSVAR_Spread', 'DIFF'),
+    ('ENS_E', 'SSVAR_RMSE', 'DIFF_SIG'),
 ])
 def test_derived_between_series_raises(tmp_path, input_file, other_model, stat, operation,
                                        num_iterations):
     """Derived curves between series whose bins don't line up still raise the NameError.
-    ENS_B has a different number of bins; ENS_C has the same number but different bin_i."""
+    ENS_B has a different number of bins; ENS_C has the same number but different bin_i;
+    ENS_E has the same bin_i but different bin edges (var_min/var_max)."""
     derived_series = [f'ENS_A TMP {stat}', f'{other_model} TMP {stat}', operation]
     params = get_params(tmp_path, input_file, [stat], ['ENS_A', other_model], derived_series,
                         num_iterations)

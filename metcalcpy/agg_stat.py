@@ -1210,16 +1210,23 @@ class AggStat:
               - every statistic in the derived series is in EXEMPTED_VARS, and
               - both series come from matching rows: each bin key appears once in each
                 series, and both series have the same keys.
-            The bin key is (valid date, fcst_lead, bin_i). METviewer doesn't select bin_i,
+            The bin key is (valid date, fcst_lead, bin_i), plus the bin edges var_min and
+            var_max when the input has them. bin_i is only an index, so without the edges
+            two models with the same number of bins but different spread ranges would
+            have matching keys. METviewer doesn't select bin_i,
             so without it the key is (valid date, fcst_lead) plus the SSVAR values of the
             row that preparing the exempted statistics doesn't multiply by bin_n (total,
-            bin_n, fbar and obar). The Spread and RMSE rows of one series come from the
-            same SSVAR lines, so they have the same keys either way.
+            bin_n, fbar and obar), and the bin edges if present. The Spread and RMSE rows
+            of one series come from the same SSVAR lines, so they have the same keys
+            either way.
             For example, RATIO(SSVAR_Spread, SSVAR_RMSE) for one model qualifies, and so
             does a DIFF of SSVAR_Spread between two models whose bins match (this needs
             bin_i, because the SSVAR values of two models differ). A DIFF between models
-            whose bins don't line up does not qualify, because the bootstrap pairs row i
-            of one series with row i of the other. Neither does a series with repeated
+            whose bins don't line up (different bin_i, or the same bin_i with different
+            var_min/var_max) does not qualify, because the bootstrap pairs row i
+            of one series with row i of the other. If the input has bin_i but not
+            var_min/var_max, the bin edges can't be checked and matching bin_i values
+            are assumed to be the same bins. Neither does a series with repeated
             keys, such as a group of models, because its rows can't be paired one to one.
             ETB never qualifies: it treats each row as a separate sample, and SSVAR bin
             rows are not paired samples.
@@ -1261,8 +1268,11 @@ class AggStat:
                      "Exempted statistics, but the date or fcst_lead column is missing.")
             return None
 
+        # bin edges, when the input has them. bin_i is only an index, so two models
+        # can have the same bin_i for bins with different spread ranges.
+        edge_columns = [col for col in ('var_min', 'var_max') if col in self.column_names]
         if 'bin_i' in self.column_names:
-            bin_columns = ['bin_i']
+            bin_columns = ['bin_i'] + edge_columns
         else:
             # METviewer doesn't select bin_i. Identify the bin by the SSVAR values instead,
             # leaving out the columns that preparing the exempted statistics multiplies by
@@ -1271,7 +1281,7 @@ class AggStat:
                         for field in self.STATISTIC_TO_FIELDS.get(stat.lower(), [])}
             bin_columns = [col for col in ('total_orig', 'total', 'var_mean', 'fbar', 'obar',
                                            'fobar', 'ffbar', 'oobar')
-                           if col in self.column_names and col not in prepared]
+                           if col in self.column_names and col not in prepared] + edge_columns
             if len(bin_columns) == 0:
                 safe_log(logger, "debug",
                          "Exempted statistics, but there are no columns to identify the bins.")
