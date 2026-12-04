@@ -206,7 +206,8 @@ def test_derived_between_series_bins_differ(tmp_path, input_file, ssvar_rows, ot
     elif num_iterations > 1:
         # ENS_C and ENS_E have ENS_A's values bin for bin, so every replicate is 0 and,
         # as with R's boot.ci, there is no CI
-        assert diff['stat_btcl'].isna().all() and diff['stat_btcu'].isna().all()
+        assert diff['stat_btcl'].isna().all()
+        assert diff['stat_btcu'].isna().all()
 
 
 @pytest.mark.parametrize('num_iterations', [1, 20])
@@ -237,7 +238,8 @@ def test_bootstrap_with_mostly_padding(tmp_path, ssvar_rows):
 
     assert diff['fcst_lead'].tolist() == LEADS
     assert np.allclose(diff['stat_value'], expected_diff(rows, 'ENS_A', 'ENS_B', 0), atol=1e-5)
-    assert diff['stat_btcl'].notna().all() and diff['stat_btcu'].notna().all()
+    assert diff['stat_btcl'].notna().all()
+    assert diff['stat_btcu'].notna().all()
     assert (diff['stat_btcl'] <= diff['stat_value']).all()
     assert (diff['stat_value'] <= diff['stat_btcu']).all()
 
