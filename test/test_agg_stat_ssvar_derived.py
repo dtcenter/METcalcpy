@@ -222,6 +222,25 @@ def test_diff_sig_between_series_bins_differ(tmp_path, input_file, other_model, 
     assert diff_sig['stat_value'].notna().all()
 
 
+def test_bootstrap_with_mostly_padding(tmp_path, ssvar_rows):
+    """A series with one row per lead against one with many: many bootstrap resamples of the
+    short series are only padding rows. Those samples give no value, the bootstrap leaves them
+    out, and the derived value and its CI are still calculated."""
+    one_row = ((ssvar_rows['model'] == 'ENS_A') & (ssvar_rows['bin_i'] == 0)
+               & (ssvar_rows['fcst_init_beg'] == INITS[0]))
+    rows = ssvar_rows[(ssvar_rows['model'] != 'ENS_A') | one_row]
+    in_file = write_input(rows, tmp_path / 'ssvar_mostly_padding.data')
+    derived_series = ['ENS_A TMP SSVAR_Spread', 'ENS_B TMP SSVAR_Spread', 'DIFF']
+    params = get_params(tmp_path, in_file, ['SSVAR_Spread'], ['ENS_A', 'ENS_B'], derived_series,
+                        num_iterations=50)
+    diff = derived_rows(run_agg_stat(params), 'DIFF')
+
+    assert diff['fcst_lead'].tolist() == LEADS
+    assert np.allclose(diff['stat_value'], expected_diff(rows, 'ENS_A', 'ENS_B', 0), atol=1e-5)
+    assert diff['stat_btcl'].notna().all() and diff['stat_btcu'].notna().all()
+    assert (diff['stat_btcl'] <= diff['stat_value']).all()
+    assert (diff['stat_value'] <= diff['stat_btcu']).all()
+
 @pytest.mark.parametrize('num_iterations', [1, 20])
 @pytest.mark.parametrize('stat, operation', [('SSVAR_RMSE', 'ETB'), ('SSVAR_ME', 'DIFF')])
 def test_derived_between_series_raises(tmp_path, input_file, stat, operation, num_iterations):
