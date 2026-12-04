@@ -241,6 +241,7 @@ def test_bootstrap_with_mostly_padding(tmp_path, ssvar_rows):
     assert (diff['stat_btcl'] <= diff['stat_value']).all()
     assert (diff['stat_value'] <= diff['stat_btcu']).all()
 
+
 @pytest.mark.parametrize('num_iterations', [1, 20])
 @pytest.mark.parametrize('stat, operation', [('SSVAR_RMSE', 'ETB'), ('SSVAR_ME', 'DIFF')])
 def test_derived_between_series_raises(tmp_path, input_file, stat, operation, num_iterations):
