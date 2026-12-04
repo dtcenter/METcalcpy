@@ -120,6 +120,9 @@ class AggStat:
         self.group_to_value = {}
         safe_log(logger, "debug", "AggStat initialized successfully.")
 
+    # Statistics that may have several rows per valid date/fcst_lead (one per SSVAR bin).
+    # A derived curve built only from these statistics skips the uniqueness validation,
+    # as in METviewer's R agg_stat.R (see _align_exempted_derived_series).
     EXEMPTED_VARS = ['SSVAR_Spread', 'SSVAR_RMSE']
     STATISTIC_TO_FIELDS = {
         'baser': ['fy_oy', 'fn_oy'],
@@ -385,6 +388,10 @@ class AggStat:
                 raise ValueError("Error processing statistic names")             
  
 
+            # leave out the rows that pad a shorter SSVAR series (see _pad_exempted_rows)
+            values_1 = self._drop_padded_rows(values_1, stat_1)
+            values_2 = self._drop_padded_rows(values_2, stat_2)
+
             # some functions have an extra 3rd parameter that represents
             # if some data preliminary data aggregation was done
             # if this parameter is present we need to add it
@@ -439,11 +446,15 @@ class AggStat:
                     stat_2 = values_2[0, stat_column_index].lower()
                     func_name_1 = f'calculate_{stat_1}'
                     func_name_2 = f'calculate_{stat_2}'
-                except ValueError:
+                except ValueError as e:
                     func_name_1 = f'calculate_{self.statistic}'
                     func_name_2 = f'calculate_{self.statistic}'
                     safe_log(logger, "error", f"Error finding statistics function: {e}")
                     raise ValueError("Error processing statistic names")
+
+                # leave out the rows that pad a shorter SSVAR series (see _pad_exempted_rows)
+                values_1 = self._drop_padded_rows(values_1, stat_1)
+                values_2 = self._drop_padded_rows(values_2, stat_2)
 
                 # some functions have an extra 3rd parameter that represents
                 # if some data preliminary data aggregation was done
@@ -1035,10 +1046,22 @@ class AggStat:
         num_diff_vals_second = max(num_diff_vals_second, 1)
 
         # validate data
+        # rows of both series, in the order the bootstrap pairs them
+        values_1, values_2 = ds_1.values, ds_2.values
         if derived_curve_component.derived_operation != 'SINGLE':
-            safe_log(logger, "debug", "Validating series for derived operation.")
-            self._validate_series_cases_for_derived_operation(ds_1.values, axis, num_diff_vals_first)
-            self._validate_series_cases_for_derived_operation(ds_2.values, axis, num_diff_vals_second)
+            aligned = None
+            # a group of models goes through the validation
+            if num_diff_vals_first == 1 and num_diff_vals_second == 1:
+                aligned = self._align_exempted_derived_series(derived_curve_component, ds_1, ds_2, axis)
+            if aligned is not None:
+                values_1, values_2 = aligned
+                safe_log(logger, "debug",
+                         "Derived series use only exempted statistics; skipping the validation "
+                         "for multiple values per valid date/fcst_lead and pairing rows as in R.")
+            else:
+                safe_log(logger, "debug", "Validating series for derived operation.")
+                self._validate_series_cases_for_derived_operation(ds_1.values, axis, num_diff_vals_first)
+                self._validate_series_cases_for_derived_operation(ds_2.values, axis, num_diff_vals_second)
 
         # handle bootstrapping
         if self.params['num_iterations'] == 1 or derived_curve_component.derived_operation == 'ETB':
@@ -1067,8 +1090,8 @@ class AggStat:
             results.set_distributions([results.value])
         else:
             safe_log(logger, "debug", "Performing bootstrapping with CI calculation.")
-            operation = np.full((len(ds_1.values), 1), derived_curve_component.derived_operation)
-            values_both_arrays = np.concatenate((ds_1.values, ds_2.values, operation), axis=1)
+            operation = np.full((len(values_1), 1), derived_curve_component.derived_operation)
+            values_both_arrays = np.concatenate((values_1, values_2, operation), axis=1)
 
             try:
                 block_length = int(math.sqrt(len(values_both_arrays))) if 'circular_block_bootstrap' in self.params and parse_bool(self.params['circular_block_bootstrap']) else 1
@@ -1187,6 +1210,120 @@ class AggStat:
         safe_log(logger, "debug", "Bootstrapped statistics calculation completed.")
         return results
 
+    def _align_exempted_derived_series(self, derived_curve_component, ds_1, ds_2, axis="1"):
+        """ Checks if a derived curve can skip the validation for multiple values
+            per valid date/fcst_lead and, if so, returns the rows of both series
+            paired the way METviewer's R agg_stat.R pairs them.
+
+            SSVAR has one row per spread bin, so there are several rows for each
+            valid date/fcst_lead. As in agg_stat.R, a derived curve whose statistics
+            are all in EXEMPTED_VARS skips the validation, and the bootstrap pairs
+            row i of one series with row i of the other:
+              - each series is sorted by (valid date, fcst_lead, stat_name). Like R,
+                it is sorted once for each date column the input has, in the order
+                fcst_valid_beg, fcst_valid, fcst_init_beg, fcst_init. Each sort is
+                stable, so bins of one valid date/fcst_lead stay in input order.
+              - the shorter series is padded with rows of missing values. The SSVAR
+                statistics leave those rows out, as R's na.rm=TRUE sums do.
+            The rows of two series are therefore paired by position, not by bin.
+            For example, RATIO(SSVAR_Spread, SSVAR_RMSE) for one model pairs the Spread
+            and RMSE rows of the same SSVAR lines. A DIFF of SSVAR_Spread between two
+            models pairs their bins by position, even if their bins differ.
+            The value of the derived curve is calculated from all rows of each series,
+            so it doesn't depend on the pairing.
+
+            ETB never qualifies: it treats each row as a separate sample, and SSVAR bin
+            rows are not paired samples.
+
+            The distributions are not modified; paired copies of the rows are returned.
+
+            Args:
+                derived_curve_component: DerivedCurveComponent for the derived curve
+                ds_1: BootstrapResults of the 1st series, with the original data in values
+                ds_2: BootstrapResults of the 2nd series, with the original data in values
+                axis: axis of the series
+            Returns:
+                (values_1, values_2): the rows of both series, sorted and padded to the
+                    same length, if the validation can be skipped,
+                None otherwise
+        """
+        logger = self.logger
+
+        if derived_curve_component.derived_operation == 'ETB':
+            return None
+
+        # statistics used by the derived series
+        list_stat = set(self.params['list_stat_' + axis])
+        derived_stats = (set(derived_curve_component.first_component)
+                         | set(derived_curve_component.second_component)) & list_stat
+        if len(derived_stats) == 0 or not derived_stats.issubset(self.EXEMPTED_VARS):
+            return None
+
+        date_columns = [col for col in ('fcst_valid_beg', 'fcst_valid', 'fcst_init_beg', 'fcst_init')
+                        if col in self.column_names]
+        if len(date_columns) == 0 or 'fcst_lead' not in self.column_names:
+            safe_log(logger, "debug",
+                     "Exempted statistics, but the date or fcst_lead column is missing.")
+            return None
+
+        def column_index(name):
+            return np.where(self.column_names == name)[0][0]
+
+        lead_index = column_index('fcst_lead')
+        stat_indexes = [column_index('stat_name')] if 'stat_name' in self.column_names else []
+
+        def sort_like_r(values):
+            order = np.arange(values.shape[0])
+            for date_column in date_columns:
+                key_indexes = [column_index(date_column), lead_index] + stat_indexes
+                keys = pd.DataFrame(values[order][:, key_indexes])
+                new_order = keys.sort_values(list(keys.columns), kind='stable',
+                                             na_position='last').index.to_numpy()
+                order = order[new_order]
+            return values[order]
+
+        values_1 = sort_like_r(ds_1.values)
+        values_2 = sort_like_r(ds_2.values)
+
+        # pad the shorter series with rows of missing values, as R pads with NA
+        num_rows = max(values_1.shape[0], values_2.shape[0])
+        values_1 = self._pad_exempted_rows(values_1, num_rows)
+        values_2 = self._pad_exempted_rows(values_2, num_rows)
+        return values_1, values_2
+
+    def _pad_exempted_rows(self, values, num_rows):
+        """ Appends rows to values until it has num_rows rows. The new rows are copies
+            of the first row with missing values in every statistic field, so they
+            keep stat_name and the series values.
+
+            Args:
+                values: 2d numpy array with the rows of one series
+                num_rows: number of rows to return
+            Returns:
+                values, or a new array with the padding rows appended
+        """
+        num_missing = num_rows - values.shape[0]
+        if num_missing <= 0:
+            return values
+        fields = {'total', 'total_orig', 'bin_n'}
+        for stat in self.EXEMPTED_VARS:
+            fields.update(self.STATISTIC_TO_FIELDS.get(stat.lower(), []))
+        field_indexes = [i for i, col in enumerate(self.column_names) if col in fields]
+        padding = np.repeat(values[:1], num_missing, axis=0).astype(object)
+        padding[:, field_indexes] = np.nan
+        return np.concatenate([values.astype(object), padding])
+
+    def _drop_padded_rows(self, values, stat):
+        """ Removes the rows that _pad_exempted_rows added (missing total) from the rows
+            of one series of an exempted statistic, so the statistic leaves them out like
+            R's na.rm=TRUE sums. Rows of other statistics are returned unchanged.
+        """
+        if stat.upper() not in {s.upper() for s in self.EXEMPTED_VARS} \
+                or 'total' not in self.column_names:
+            return values
+        total_index = np.where(self.column_names == 'total')[0][0]
+        return values[~pd.isna(values[:, total_index].astype(float))]
+
     def _validate_series_cases_for_derived_operation(self, series_data, axis="1", num_diff_vals=1):
         """ Checks if the derived curve can be calculated.
             The criteria - input array must have only unique
@@ -1244,8 +1381,9 @@ class AggStat:
             safe_log(logger, "error", f"Error during sorting series data: {e}")
             raise
 
-        # Validate if the number of unique combinations matches the data length
-        if len(series_data) / num_diff_vals != unique_date_size and self.params['list_stat_' + axis] not in self.EXEMPTED_VARS:
+        # Validate if the number of unique combinations matches the data length.
+        # Exempted statistics (SSVAR bins) are handled by the caller in _align_exempted_derived_series.
+        if len(series_data) / num_diff_vals != unique_date_size:
             safe_log(logger, "error", "Validation failed. Derived curve can't be calculated due to multiple values for one valid date/fcst_lead.")
             raise NameError("Derived curve can't be calculated. Multiple values for one valid date/fcst_lead")
         
