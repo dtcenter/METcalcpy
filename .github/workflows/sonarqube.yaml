@@ -1,4 +1,4 @@
-name: SonarQube Scan for Python 3.12
+name: SonarQube Scan
 
 # Run SonarQube for Pull Requests and changes to the develop and main_vX.Y branches
 
@@ -35,6 +35,11 @@ on:
         description: 'Reference Branch'
         default: develop
         type: string
+
+# Group by workflow name and branch/PR reference
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   sonarqube:
