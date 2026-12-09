@@ -9,6 +9,29 @@ describes the bugfix, enhancement, or new feature: `METcalcpy GitHub issues <htt
 METcalcpy Release Notes
 =======================
 
+METcalcpy Version 13.0.0-rc2 Release Notes (20261210)
+-------------------------------------------------------
+
+.. dropdown:: Bugfixes
+
+   * Fix Spread/skill ratio (SSVAR derived curve) failing in agg_stat.py validation (`#501 <https://github.com/dtcenter/METcalcpy/issues/501>`_)
+
+.. dropdown:: Documentation
+
+   * None
+
+.. dropdown:: Enhancements
+
+   * None
+
+.. dropdown:: Repository, build, and test
+
+   * Remove test tools from runtime requirements and fix requires-python (`#490 <https://github.com/dtcenter/METcalcpy/issues/490>`_)
+
+   * Update the Read the Docs build image from ubuntu-22.04 to ubuntu-24.04 (`dtcenter/METplus#3262 <https://github.com/dtcenter/METplus/issues/3262>`_)
+
+
+
 METcalcpy Version 13.0.0-rc1 Release Notes (20261112)
 -------------------------------------------------------
 
