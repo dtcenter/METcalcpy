@@ -1,4 +1,4 @@
-name: SonarQube Scan for Python 3.12
+name: SonarQube Scan
 
 # Run SonarQube for Pull Requests and changes to the develop and main_vX.Y branches
 
@@ -36,6 +36,11 @@ on:
         default: develop
         type: string
 
+# Group by workflow name and branch/PR reference
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   sonarqube:
     name: SonarQube Scan
@@ -54,8 +59,9 @@ jobs:
         python-version: "3.12"
     - name: Install dependencies
       run: |
-        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-        # try installing scikit-image explicitly. Using requirements.txt versions doesn't seem to build correctly
+        python -m pip install --upgrade pip
+        pip install -e ".[test]"
+        # try installing scikit-image explicitly if pinned versions don't build correctly
         python -m pip install -U scikit-image
         # install the coverage.py code coverage tool
         python3 -m pip install pytest-cov
@@ -76,6 +82,8 @@ jobs:
       env:
         SOURCE_BRANCH: ${{ steps.get_branch_name.outputs.branch_name }}
         WD_REFERENCE_BRANCH: ${{ github.event.inputs.reference_branch }}
+        # Set only for pull_request events
+        PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
         SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
         SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
