@@ -94,3 +94,56 @@ def settings():
     settings_dict = dict()
     settings_dict['scorecard'] = scorecard
     return settings_dict
+
+@pytest.mark.parametrize('stat_flag', ['NCAR', 'EMC'])
+def test_diff_sig_with_one_case_is_na(settings, tmp_path, stat_flag):
+    """DIFF_SIG needs at least two cases; with one case per model the value
+    is set to NA instead of raising an error."""
+    scorecard = settings['scorecard']
+
+    # keep only the earliest case for every model/lead/region
+    input_df = pd.read_csv(scorecard.params['sum_stat_input'], sep='\t')
+    one_case_df = (input_df.sort_values('fcst_valid_beg')
+                   .groupby(['model', 'fcst_lead', 'vx_mask']).head(1))
+    one_case_file = tmp_path / 'scorecard_one_case.data'
+    one_case_df.to_csv(one_case_file, sep='\t', index=False, na_rep='NA')
+
+    # the input data is read when the Scorecard is created
+    params = dict(scorecard.params)
+    params['sum_stat_input'] = str(one_case_file)
+    params['sum_stat_output'] = str(tmp_path / 'scorecard_one_case_output.data')
+    params['stat_flag'] = stat_flag
+    scorecard = Scorecard(params)
+    scorecard.calculate_scorecard_data()
+
+    result_frame = pd.read_csv(scorecard.params['sum_stat_output'], sep='\t')
+    diff_sig = result_frame[result_frame['model'].str.startswith('DIFF_SIG(')]
+    assert not diff_sig.empty
+    assert diff_sig['stat_value'].isna().all()
+
+
+@pytest.mark.parametrize('stat_flag', ['NCAR', 'EMC'])
+def test_diff_sig_with_identical_series_is_not_significant(settings, tmp_path, stat_flag):
+    """If both models have exactly the same values, DIFF_SIG is 0 (no
+    significant difference) instead of NA or an error."""
+    scorecard = settings['scorecard']
+    model_1, model_2 = scorecard.params['series_val_1']['model']
+
+    # replace the second model's data with a copy of the first model's data
+    input_df = pd.read_csv(scorecard.params['sum_stat_input'], sep='\t')
+    model_1_df = input_df[input_df['model'] == model_1]
+    identical_df = pd.concat([model_1_df, model_1_df.assign(model=model_2)])
+    identical_file = tmp_path / 'scorecard_identical.data'
+    identical_df.to_csv(identical_file, sep='\t', index=False, na_rep='NA')
+
+    params = dict(scorecard.params)
+    params['sum_stat_input'] = str(identical_file)
+    params['sum_stat_output'] = str(tmp_path / 'scorecard_identical_output.data')
+    params['stat_flag'] = stat_flag
+    scorecard = Scorecard(params)
+    scorecard.calculate_scorecard_data()
+
+    result_frame = pd.read_csv(scorecard.params['sum_stat_output'], sep='\t')
+    diff_sig = result_frame[result_frame['model'].str.startswith('DIFF_SIG(')]
+    assert not diff_sig.empty
+    assert np.allclose(diff_sig['stat_value'], 0)
