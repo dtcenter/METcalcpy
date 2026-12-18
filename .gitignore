@@ -16,3 +16,6 @@ docs/auto_examples
 
 .coverage
 coverage.xml
+
+# log files written by the unit tests
+test/logs/
