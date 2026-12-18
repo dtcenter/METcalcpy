@@ -323,7 +323,14 @@ class Scorecard:
         if derived_curve_component.derived_operation == 'DIFF_SIG':
             safe_log(logger, "debug", "Calculating DIFF_SIG.")
 
-            if self.params['stat_flag'] == 'EMC':
+            # The significance test needs the spread of the differences between
+            # the two series, so it needs at least two cases. With fewer, leave
+            # the value missing (written as NA) instead of failing.
+            if min(len(stat_values_1), len(stat_values_2)) < 2:
+                safe_log(logger, "warning",
+                         f"DIFF_SIG for {derived_name} needs at least 2 cases, found "
+                         f"{len(stat_values_1)} and {len(stat_values_2)}. Setting it to NA.")
+            elif self.params['stat_flag'] == 'EMC':
                 derived_stat = self._calculate_diff_sig_emc(stat_values_1, stat_values_2)
             else:
                 derived_stat = self._calculate_diff_sig_ncar(stat_values_1, stat_values_2)
@@ -390,9 +397,15 @@ class Scorecard:
             sdv = statistics.stdev(derived_stat_list)
             total = len(derived_stat_list)
             safe_log(logger, "debug", f"Derived statistics - Avg: {avg}, Stdev: {sdv}, Total: {total}.")
-            t = avg / (sdv / np.sqrt(total))
-            p_val = 1 - 2 * pt(abs(t), total - 1, lower_tail=False)
-            safe_log(logger, "debug", f"T-statistic: {t}, p-value: {p_val}.")
+            if sdv == 0 and avg == 0:
+                # every difference is zero (identical series): the t statistic
+                # is undefined (0/0), but there is no difference to detect
+                safe_log(logger, "debug", "All differences are zero. No significant difference.")
+                p_val = 0.0
+            else:
+                t = avg / (sdv / np.sqrt(total))
+                p_val = 1 - 2 * pt(abs(t), total - 1, lower_tail=False)
+                safe_log(logger, "debug", f"T-statistic: {t}, p-value: {p_val}.")
             derived_stat = perfect_score_adjustment(statistics.mean(ds_1_values),
                                                     statistics.mean(ds_2_values),
                                                     self.params['list_stat_1'][0],
@@ -421,6 +434,11 @@ class Scorecard:
             values_2 = np.array(ds_2_values)
             val2_minus_val1 = np.subtract(values_2, values_1)
             safe_log(logger, "debug", f"Values 1: {values_1}, Values 2: {values_2}, Difference: {val2_minus_val1}")
+            if np.all(val2_minus_val1 == 0):
+                # identical series: the confidence interval is zero (0/0 below),
+                # but there is no difference to detect
+                safe_log(logger, "debug", "All differences are zero. No significant difference.")
+                return 0
             acdm = sum(val2_minus_val1) / self.params['ndays']
             acdm_list = [acdm] * len(values_1)
             std = math.sqrt(sum(np.subtract(val2_minus_val1, acdm_list) * np.subtract(val2_minus_val1, acdm_list)) /
