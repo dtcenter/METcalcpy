@@ -9,7 +9,6 @@ describes the bugfix, enhancement, or new feature: `METcalcpy GitHub issues <htt
 METcalcpy Release Notes
 =======================
 
-
 METcalcpy Version 13.0.0-rc3 Release Notes (20261221)
 -------------------------------------------------------
 
