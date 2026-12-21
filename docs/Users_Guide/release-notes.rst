@@ -9,6 +9,28 @@ describes the bugfix, enhancement, or new feature: `METcalcpy GitHub issues <htt
 METcalcpy Release Notes
 =======================
 
+
+METcalcpy Version 13.0.0-rc2 Release Notes (20261221)
+-------------------------------------------------------
+
+.. dropdown:: Bugfixes
+
+   * **Scorecard DIFF_SIG fails with fewer than two cases and reports identical series as no data** (`#517 <https://github.com/dtcenter/METcalcpy/issues/517>`_)
+
+.. dropdown:: Documentation
+
+   * None
+
+.. dropdown:: Enhancements
+
+   * None
+
+.. dropdown:: Repository, build, and test
+
+   * None
+
+
+
 METcalcpy Version 13.0.0-rc2 Release Notes (20261210)
 -------------------------------------------------------
 
